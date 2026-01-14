@@ -1,340 +1,562 @@
-import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+/**
+ * AddEntry Component with Tabs + Preview CO2 + Submit Entry
+ * UI matches your EcoTracker design (like your screenshot)
+ */
+
+import React, { useState, useEffect } from "react";
+import { toast } from "react-toastify";
+import { useNavigate } from "react-router-dom";
+import { postLog, calcCO2, getAnalytics } from "../services/api";
 
 export default function AddEntry() {
   const navigate = useNavigate();
-  const [activeTab, setActiveTab] = useState('vehicles');
+
+  // 🔐 Auth Guard
+  useEffect(() => {
+    const uid = localStorage.getItem("uid");
+    if (!uid) navigate("/");
+  }, [navigate]);
+
+  const currentUserId = localStorage.getItem("uid");
+
+  const [activeTab, setActiveTab] = useState("vehicle");
   const [loading, setLoading] = useState(false);
-  const [message, setMessage] = useState('');
 
-  // Vehicle form state
-  const [vehicleData, setVehicleData] = useState({
-    distance: '',
-    fuelType: 'petrol'
-  });
+  // ✅ OCR image state (Vehicle)
+  const [vehicleImage, setVehicleImage] = useState(null);
 
-  // Plastic form state
-  const [plasticData, setPlasticData] = useState({
-    type: 'bottles',
-    quantity: ''
+  // Quick History state
+  const [recentEntries, setRecentEntries] = useState([]);
+
+  // Vehicle form state (WITH ALL FIELDS AS YOUR IMAGE)
+const [vehicleData, setVehicleData] = useState({
+  km: "",
+  year_of_registration: "",
+  press_std: "",
+  measured_level: "",
+});
+
+  // Plastics form state
+  const [plasticsData, setPlasticsData] = useState({
+    number_of_items: "",
+    item_type: "plastic_bottle",
   });
 
   // Energy form state
   const [energyData, setEnergyData] = useState({
-    type: 'electricity',
-    amount: '',
-    renewable: false
+    kwh: "",
+    fuel_type: "electricity",
   });
 
-  // Plantation form state
-  const [plantationData, setPlantationData] = useState({
-    trees: ''
+  // Trees form state
+  const [treesData, setTreesData] = useState({
+    species: "neem",
+    number_of_trees: "",
   });
 
-  // 🔐 Auth guard
-  useEffect(() => {
-    const uid = localStorage.getItem("uid");
-    if (!uid) {
-      navigate("/");
-    }
-  }, [navigate]);
-
-  const handleLogout = () => {
-    localStorage.removeItem("uid");
-    localStorage.removeItem("email");
-    navigate("/");
+  // Tree species CO2 absorption rates (kg/year)
+  const treeSpecies = {
+    neem: { name: "Neem", co2: 30 },
+    peepal: { name: "Peepal", co2: 28 },
+    banyan: { name: "Banyan", co2: 21 },
+    teak: { name: "Teak", co2: 18 },
   };
 
-  const navItemStyle = (isActive) => ({
-    padding: '12px 20px',
-    backgroundColor: isActive ? '#2E7D32' : 'transparent',
-    color: isActive ? 'white' : '#2E7D32',
-    border: 'none',
-    borderRadius: '8px',
-    cursor: 'pointer',
-    fontSize: '16px',
-    fontWeight: 'bold',
-    display: 'flex',
-    alignItems: 'center',
-    gap: '8px'
-  });
+  // Load Quick History on mount
+  useEffect(() => {
+    loadQuickHistory();
+    // eslint-disable-next-line
+  }, []);
 
-  // 🔥 MAIN SUBMIT HANDLER
-  const handleSubmit = async (type, data) => {
-    setLoading(true);
-    setMessage('');
-
-    const userId = localStorage.getItem("uid");
-    
-    if (!userId) {
-      setMessage('Error: No user ID found. Please log in again.');
-      setLoading(false);
-      return;
-    }
-    
-    console.log('Submitting entry:', { type, data, userId });
-
-    // Test if backend is reachable
+  const loadQuickHistory = async () => {
     try {
-      const testResponse = await fetch('http://localhost:4000/api/dashboard/summary?userId=test');
-      console.log('Backend test response status:', testResponse.status);
-    } catch (testError) {
-      console.error('Backend not reachable:', testError);
-      setMessage('Error: Cannot connect to backend server. Please check if it\'s running on port 4000.');
-      setLoading(false);
-      return;
+      const data = await getAnalytics(currentUserId);
+      const recent = (data.chart || []).slice(-5).reverse();
+      setRecentEntries(recent);
+    } catch (err) {
+      console.log("Quick history load failed:", err?.message);
     }
+  };
 
+  const handlePreviewCO2 = async (type, payload) => {
     try {
-      const response = await fetch(`http://localhost:4000/api/entries/${type}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId, ...data }),
+      setLoading(true);
+      const result = await calcCO2(currentUserId, type, payload);
+      toast.info(`👁️ Estimated CO₂: ${result.co2_estimate?.toFixed(2)} kg`, {
+        position: "top-center",
       });
-
-      console.log('Response status:', response.status);
-      console.log('Response headers:', response.headers);
-
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
-
-      const result = await response.json();
-      console.log('Response result:', result);
-
-      if (result.success) {
-        setMessage('Entry added successfully! 🎉');
-
-        // Reset forms
-        if (type === 'vehicle') setVehicleData({ distance: '', fuelType: 'petrol' });
-        if (type === 'plastic') setPlasticData({ type: 'bottles', quantity: '' });
-        if (type === 'energy') setEnergyData({ type: 'electricity', amount: '', renewable: false });
-        if (type === 'plantation') setPlantationData({ trees: '' });
-
-        // 🔁 AUTO NAVIGATE TO DASHBOARD
-        setTimeout(() => {
-          navigate("/dashboard");
-        }, 1500);
-      } else {
-        setMessage(`Error: ${result.error || 'Failed to add entry. Please try again.'}`);
-        console.error('Backend error:', result);
-      }
-    } catch (error) {
-      console.error('Fetch error:', error);
-      console.error('Error details:', error.message);
-      setMessage(`Network error: ${error.message}. Please check if backend is running.`);
+    } catch (err) {
+      toast.error("Failed to calculate CO₂ preview");
     } finally {
       setLoading(false);
     }
   };
 
-  const handleVehicleSubmit = (e) => {
-    e.preventDefault();
-    handleSubmit('vehicle', vehicleData);
+  // ✅ Vehicle OCR function
+  const handleVehicleOCR = async () => {
+    if (!vehicleImage) {
+      toast.error("Please upload emission test image first!");
+      return;
+    }
+
+    try {
+      setLoading(true);
+
+      const formData = new FormData();
+      formData.append("image", vehicleImage);
+
+      const res = await fetch("http://localhost:5000/api/ocr/vehicle", {
+        method: "POST",
+        body: formData,
+      });
+
+      const data = await res.json();
+      console.log("OCR Response:", data);
+
+      if (!data.success) {
+        toast.error(data.error || "OCR failed");
+        return;
+      }
+
+      // ✅ Auto-fill fields
+      const extracted = data.extracted || {};
+      console.log("Extracted data:", extracted);
+
+      const newData = {
+        ...vehicleData,
+        year_of_registration: extracted.yearOfRegistration || vehicleData.year_of_registration,
+        press_std: extracted.pressSTD || vehicleData.press_std,
+        measured_level: extracted.measuredLevel || vehicleData.measured_level,
+      };
+
+      console.log("New vehicleData to set:", newData);
+      setVehicleData(newData);
+
+      toast.success("OCR Done ✅ Fields auto-filled!");
+    } catch (err) {
+      console.error(err);
+      toast.error("OCR error. Check backend.");
+    } finally {
+      setLoading(false);
+    }
   };
 
-  const handlePlasticSubmit = (e) => {
-    e.preventDefault();
-    // Fix field names to match backend
-    const plasticPayload = {
-      plasticType: plasticData.type,
-      quantity: plasticData.quantity
-    };
-    handleSubmit('plastic', plasticPayload);
-  };
+  const handleSubmit = async (type, payload) => {
+    try {
+      setLoading(true);
 
-  const handleEnergySubmit = (e) => {
-    e.preventDefault();
-    // Fix field names to match backend
-    const energyPayload = {
-      energySource: energyData.type,
-      amount: energyData.amount,
-      isRenewable: energyData.renewable
-    };
-    handleSubmit('energy', energyPayload);
-  };
+      // 🔥 Basic validation
+      if (type === "vehicle" && (!payload.km || payload.km <= 0)) {
+        toast.error("Distance must be greater than 0");
+        return;
+      }
+      if (
+        type === "plastics" &&
+        (!payload.number_of_items || payload.number_of_items <= 0)
+      ) {
+        toast.error("Number of items must be greater than 0");
+        return;
+      }
+      if (type === "heating" && (!payload.kwh || payload.kwh <= 0)) {
+        toast.error("Electricity units must be greater than 0");
+        return;
+      }
+      if (
+        type === "trees" &&
+        (!payload.number_of_trees || payload.number_of_trees <= 0)
+      ) {
+        toast.error("Number of trees must be greater than 0");
+        return;
+      }
 
-  const handlePlantationSubmit = (e) => {
-    e.preventDefault();
-    // Fix field names to match backend
-    const plantationPayload = {
-      treesPlanted: plantationData.trees
-    };
-    handleSubmit('plantation', plantationPayload);
+      const result = await postLog(currentUserId, type, payload);
+
+      toast.success(
+        `✅ Entry logged! CO₂: ${result.co2_estimate?.toFixed(2) || 0} kg`,
+        { position: "bottom-right" }
+      );
+
+      // Refresh history
+      loadQuickHistory();
+
+      // Reset form
+      if (type === "vehicle") {
+        setVehicleData({
+          km: "",
+          vehicle_type: "car",
+          fuel_type: "petrol",
+          year_of_registration: "",
+          press_std: "",
+          measured_level: "",
+        });
+        setVehicleImage(null);
+      }
+      if (type === "plastics") {
+        setPlasticsData({ number_of_items: "", item_type: "plastic_bottle" });
+      }
+      if (type === "heating") {
+        setEnergyData({ kwh: "", fuel_type: "electricity" });
+      }
+      if (type === "trees") {
+        setTreesData({ species: "neem", number_of_trees: "" });
+      }
+    } catch (err) {
+      toast.error(err?.response?.data?.error || "Failed to log entry");
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
-    <div style={{ minHeight: '100vh', backgroundColor: '#F1F8E9' }}>
-
-      {/* 🔝 HEADER */}
-      <div style={{
-        backgroundColor: 'white',
-        padding: '15px 30px',
-        display: 'flex',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        boxShadow: '0 2px 10px rgba(0,0,0,0.1)'
-      }}>
-        <h2 style={{ color: '#2E7D32' }}>🌱 EcoTracker</h2>
-
-        <div style={{ display: 'flex', gap: '10px' }}>
-          <button style={navItemStyle(false)} onClick={() => navigate('/dashboard')}>
-            🏠 Dashboard
-          </button>
-          <button style={navItemStyle(true)}>
-            ➕ Add Entry
-          </button>
+    <div className="section">
+      <div className="container">
+        {/* Header */}
+        <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
           <button
-            onClick={handleLogout}
+            onClick={() => navigate("/dashboard")}
             style={{
-              backgroundColor: '#D32F2F',
-              color: 'white',
-              border: 'none',
-              padding: '10px 16px',
-              borderRadius: '8px',
-              cursor: 'pointer',
-              fontWeight: 'bold'
+              border: "none",
+              background: "transparent",
+              fontSize: "22px",
+              cursor: "pointer",
+              color: "#2E7D32",
             }}
+            title="Back to Dashboard"
           >
-            Logout
+            ←
           </button>
+
+          <h1 className="page-header" style={{ margin: 0 }}>
+            Add Entry
+          </h1>
         </div>
+
+        <div className="card">
+          {/* Tabs */}
+          <div className="tabs">
+            <button
+              className={`tab-btn ${activeTab === "vehicle" ? "active" : ""}`}
+              onClick={() => setActiveTab("vehicle")}
+            >
+              🚗 Vehicles
+            </button>
+
+            <button
+              className={`tab-btn ${activeTab === "plastics" ? "active" : ""}`}
+              onClick={() => setActiveTab("plastics")}
+            >
+              ♻️ Plastics
+            </button>
+
+            <button
+              className={`tab-btn ${activeTab === "energy" ? "active" : ""}`}
+              onClick={() => setActiveTab("energy")}
+            >
+              🔥 Energy
+            </button>
+
+            <button
+              className={`tab-btn ${activeTab === "trees" ? "active" : ""}`}
+              onClick={() => setActiveTab("trees")}
+            >
+              🌳 Plantations
+            </button>
+
+            <button
+              className={`tab-btn ${activeTab === "history" ? "active" : ""}`}
+              onClick={() => setActiveTab("history")}
+            >
+              📊 Quick History
+            </button>
+          </div>
+
+          {/* ================= VEHICLE TAB ================= */}
+          {activeTab === "vehicle" && (
+  <form
+    onSubmit={(e) => {
+      e.preventDefault();
+      handleSubmit("vehicle", vehicleData);
+    }}
+  >
+    {/* ✅ OCR Upload */}
+    <div className="form-group">
+      <label className="form-label">Upload Emission Test Image (OCR)</label>
+      <input
+        type="file"
+        accept="image/*"
+        className="form-input"
+        onChange={(e) => setVehicleImage(e.target.files[0])}
+      />
+    </div>
+
+    {/* ✅ Scan OCR Button */}
+    <button
+      type="button"
+      className="btn btn-secondary"
+      onClick={handleVehicleOCR}
+      disabled={loading}
+      style={{ marginBottom: "15px" }}
+    >
+      📸 Scan Emission Test (OCR)
+    </button>
+
+    {/* ✅ Auto-filled OCR Fields (Readonly) */}
+    <div className="truck-details-grid">
+      <div className="form-group">
+        <label className="form-label">Year of Registration</label>
+        <input
+          type="text"
+          className="form-input"
+          value={vehicleData.year_of_registration}
+          readOnly
+        />
       </div>
 
-      {/* 🔔 MESSAGE */}
-      {message && (
-        <div style={{
-          margin: '20px',
-          padding: '15px',
-          backgroundColor: '#E8F5E9',
-          color: '#2E7D32',
-          borderRadius: '8px',
-          textAlign: 'center',
-          fontWeight: 'bold'
-        }}>
-          {message}
-          <div style={{ marginTop: '10px' }}>
-            Redirecting to Dashboard...
-          </div>
+      <div className="form-group">
+        <label className="form-label">Press STD</label>
+        <input
+          type="text"
+          className="form-input"
+          value={vehicleData.press_std}
+          readOnly
+        />
+      </div>
+
+      <div className="form-group">
+        <label className="form-label">Measured Level</label>
+        <input
+          type="text"
+          className="form-input"
+          value={vehicleData.measured_level}
+          readOnly
+        />
+      </div>
+    </div>
+
+    {/* ✅ Only manual field = Distance */}
+    <div className="form-group">
+      <label className="form-label">Distance Travelled (km)</label>
+      <input
+        type="number"
+        className="form-input"
+        value={vehicleData.km}
+        onChange={(e) =>
+          setVehicleData({ ...vehicleData, km: e.target.value })
+        }
+        placeholder="Enter distance"
+        min="0"
+        step="0.1"
+        required
+      />
+    </div>
+
+    <div className="btn-row">
+      <button type="submit" className="btn btn-primary" disabled={loading}>
+        {loading ? "Submitting..." : "Submit Entry"}
+      </button>
+    </div>
+  </form>
+)}
+
+
+          {/* ================= PLASTICS TAB ================= */}
+          {activeTab === "plastics" && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleSubmit("plastics", plasticsData);
+              }}
+            >
+              <div className="form-group">
+                <label className="form-label">Number of Items</label>
+                <input
+                  type="number"
+                  className="form-input"
+                  value={plasticsData.number_of_items}
+                  onChange={(e) =>
+                    setPlasticsData({
+                      ...plasticsData,
+                      number_of_items: e.target.value,
+                    })
+                  }
+                  placeholder="Enter number of items"
+                  min="1"
+                  step="1"
+                  required
+                />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Item Type</label>
+                <select
+                  className="form-select"
+                  value={plasticsData.item_type}
+                  onChange={(e) =>
+                    setPlasticsData({ ...plasticsData, item_type: e.target.value })
+                  }
+                >
+                  <option value="plastic_bottle">Plastic Bottle</option>
+                  <option value="plastic_bag">Plastic Bag</option>
+                  <option value="plastic_container">Plastic Container</option>
+                </select>
+              </div>
+
+              <div className="btn-row">
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => handlePreviewCO2("plastics", plasticsData)}
+                  disabled={loading || !plasticsData.number_of_items}
+                >
+                  👁️ Preview CO₂
+                </button>
+
+                <button type="submit" className="btn btn-primary" disabled={loading}>
+                  {loading ? "Submitting..." : "Submit Entry"}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* ================= ENERGY TAB ================= */}
+          {activeTab === "energy" && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleSubmit("heating", energyData);
+              }}
+            >
+              <div className="form-group">
+                <label className="form-label">Fuel Type</label>
+                <select className="form-select" value="Electricity" disabled>
+                  <option>Electricity</option>
+                </select>
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Electricity Units Consumed (kWh)</label>
+                <input
+                  type="number"
+                  className="form-input"
+                  value={energyData.kwh}
+                  onChange={(e) => setEnergyData({ ...energyData, kwh: e.target.value })}
+                  placeholder="Enter units consumed"
+                  min="0"
+                  step="0.1"
+                  required
+                />
+              </div>
+
+              <div className="btn-row">
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => handlePreviewCO2("heating", energyData)}
+                  disabled={loading || !energyData.kwh}
+                >
+                  👁️ Preview CO₂
+                </button>
+
+                <button type="submit" className="btn btn-primary" disabled={loading}>
+                  {loading ? "Submitting..." : "Submit Entry"}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* ================= TREES TAB ================= */}
+          {activeTab === "trees" && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleSubmit("trees", treesData);
+              }}
+            >
+              <div className="form-group">
+                <label className="form-label">Tree Species</label>
+                <select
+                  className="form-select"
+                  value={treesData.species}
+                  onChange={(e) => setTreesData({ ...treesData, species: e.target.value })}
+                  required
+                >
+                  <option value="neem">Neem</option>
+                  <option value="peepal">Peepal</option>
+                  <option value="banyan">Banyan</option>
+                  <option value="teak">Teak</option>
+                </select>
+
+                <small className="text-green">
+                  Avg CO₂ absorption: {treeSpecies[treesData.species].co2} kg per tree per
+                  year
+                </small>
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Number of Trees</label>
+                <input
+                  type="number"
+                  className="form-input"
+                  value={treesData.number_of_trees}
+                  onChange={(e) =>
+                    setTreesData({ ...treesData, number_of_trees: e.target.value })
+                  }
+                  placeholder="Enter number of trees"
+                  min="1"
+                  step="1"
+                  required
+                />
+              </div>
+
+              <div className="btn-row">
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => handlePreviewCO2("trees", treesData)}
+                  disabled={loading || !treesData.number_of_trees}
+                >
+                  👁️ Preview CO₂
+                </button>
+
+                <button type="submit" className="btn btn-success" disabled={loading}>
+                  {loading ? "Submitting..." : "🌳 Plant Trees"}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* ================= QUICK HISTORY TAB ================= */}
+          {activeTab === "history" && (
+            <div>
+              <h3 className="mb-3">Recent Entries (Last 5)</h3>
+
+              {recentEntries.length === 0 ? (
+                <div className="fallback">
+                  <p>No entries yet. Start logging to see your history!</p>
+                </div>
+              ) : (
+                <table className="card" style={{ width: "100%", borderCollapse: "collapse" }}>
+                  <thead>
+                    <tr style={{ borderBottom: "2px solid var(--light-gray)" }}>
+                      <th style={{ padding: "0.75rem", textAlign: "left" }}>Date</th>
+                      <th style={{ padding: "0.75rem", textAlign: "right" }}>CO₂ (kg)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {recentEntries.map((entry, idx) => (
+                      <tr key={idx} style={{ borderBottom: "1px solid var(--light-gray)" }}>
+                        <td style={{ padding: "0.75rem" }}>{entry.date}</td>
+                        <td style={{ padding: "0.75rem", textAlign: "right" }}>
+                          {entry.co2?.toFixed(2) || 0}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          )}
         </div>
-      )}
-
-      {/* 📄 CONTENT */}
-      <div style={{ padding: '30px', backgroundColor: 'white', margin: '20px', borderRadius: '12px' }}>
-        {/* PROMINENT BACK BUTTON */}
-        <div style={{ 
-          marginBottom: '30px', 
-          paddingBottom: '20px', 
-          borderBottom: '2px solid #E0E0E0',
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center'
-        }}>
-          <button
-            onClick={() => navigate('/dashboard')}
-            style={{
-              backgroundColor: '#2E7D32',
-              color: 'white',
-              border: 'none',
-              padding: '15px 25px',
-              borderRadius: '10px',
-              fontSize: '18px',
-              fontWeight: 'bold',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '10px',
-              boxShadow: '0 4px 12px rgba(46, 125, 50, 0.3)',
-              transition: 'all 0.3s'
-            }}
-            onMouseOver={(e) => {
-              e.target.style.backgroundColor = '#1B5E20';
-              e.target.style.transform = 'translateY(-2px)';
-            }}
-            onMouseOut={(e) => {
-              e.target.style.backgroundColor = '#2E7D32';
-              e.target.style.transform = 'translateY(0px)';
-            }}
-          >
-            ← Back to Dashboard
-          </button>
-          
-          <div style={{ color: '#666', fontSize: '16px' }}>
-            Add your carbon footprint entries
-          </div>
-        </div>
-        
-        <h1 style={{ color: '#2E7D32' }}>Add New Entry</h1>
-        <p>Choose a category and submit your data</p>
-
-        {/* TABS */}
-        <div style={{ display: 'flex', gap: '10px', marginBottom: '20px' }}>
-          <button onClick={() => setActiveTab('vehicles')}>🚗 Vehicle</button>
-          <button onClick={() => setActiveTab('plastics')}>♻️ Plastic</button>
-          <button onClick={() => setActiveTab('energy')}>🔥 Energy</button>
-          <button onClick={() => setActiveTab('plantations')}>🌳 Plantation</button>
-        </div>
-
-        {/* FORMS */}
-        {activeTab === 'vehicles' && (
-          <form onSubmit={handleVehicleSubmit}>
-            <input
-              type="number"
-              placeholder="Distance (km)"
-              value={vehicleData.distance}
-              onChange={(e) => setVehicleData({ ...vehicleData, distance: e.target.value })}
-              required
-            />
-            <button type="submit" disabled={loading}>
-              {loading ? 'Adding...' : 'Add Vehicle Entry'}
-            </button>
-          </form>
-        )}
-
-        {activeTab === 'plastics' && (
-          <form onSubmit={handlePlasticSubmit}>
-            <input
-              type="number"
-              placeholder="Quantity (kg)"
-              value={plasticData.quantity}
-              onChange={(e) => setPlasticData({ ...plasticData, quantity: e.target.value })}
-              required
-            />
-            <button type="submit" disabled={loading}>
-              {loading ? 'Adding...' : 'Add Plastic Entry'}
-            </button>
-          </form>
-        )}
-
-        {activeTab === 'energy' && (
-          <form onSubmit={handleEnergySubmit}>
-            <input
-              type="number"
-              placeholder="Energy (kWh)"
-              value={energyData.amount}
-              onChange={(e) => setEnergyData({ ...energyData, amount: e.target.value })}
-              required
-            />
-            <button type="submit" disabled={loading}>
-              {loading ? 'Adding...' : 'Add Energy Entry'}
-            </button>
-          </form>
-        )}
-
-        {activeTab === 'plantations' && (
-          <form onSubmit={handlePlantationSubmit}>
-            <input
-              type="number"
-              placeholder="Trees planted"
-              value={plantationData.trees}
-              onChange={(e) => setPlantationData({ ...plantationData, trees: e.target.value })}
-              required
-            />
-            <button type="submit" disabled={loading}>
-              {loading ? 'Adding...' : 'Add Plantation Entry'}
-            </button>
-          </form>
-        )}
       </div>
     </div>
   );

@@ -6,8 +6,8 @@
     "bus": 0.089
   },
   "plastics": {
-    "plastic_bottle": 0.033,
-    "plastic_bag": 0.01
+    "plastic_bottle": 6.0,
+    "plastic_bag": 2.0
   },
   "heating": {
     "electricity_kwh": 0.233,
